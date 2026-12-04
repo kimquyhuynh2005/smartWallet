@@ -54,6 +54,25 @@ export class GoalsService {
     return g;
   }
 
+  /** BR-02 */
+  async get(user: AuthUser, id: string) {
+    return this.present(await this.find(user.id, id));
+  }
+
+  /** BR-02: the savings timeline of one goal, newest first */
+  async contributions(user: AuthUser, id: string, q: { page: number; limit: number }) {
+    await this.find(user.id, id);
+    const where = { goalId: id, deletedAt: null };
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.goalContribution.findMany({ where, orderBy: [{ occurredAt: 'desc' }, { createdAt: 'desc' }], skip: (q.page - 1) * q.limit, take: q.limit }),
+      this.prisma.goalContribution.count({ where }),
+    ]);
+    return {
+      items: rows.map((c) => ({ id: c.id, goalId: c.goalId, amount: c.amount, occurredAt: c.occurredAt, note: c.note, createdAt: c.createdAt })),
+      meta: { page: q.page, limit: q.limit, total },
+    };
+  }
+
   /** GOAL-01 (Free: max 2 active goals, enforced by PlanLimitGuard) */
   async create(user: AuthUser, dto: { name: string; targetAmount: number; deadline?: string; walletId?: string }) {
     if (dto.walletId) await this.wallets.getOwned(user, dto.walletId);

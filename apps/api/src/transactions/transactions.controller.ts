@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, HttpCode, Param, Patch, Post, UnsupportedMediaTypeException, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, UnsupportedMediaTypeException, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import {
@@ -91,6 +91,16 @@ export class TransactionsController {
   @ApiErrors(401, 404)
   get(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     return this.svc.get(u, id);
+  }
+
+  @Post(':id/restore')
+  @HttpCode(200)
+  @IdParam
+  @ApiOperation({ summary: 'BR-19: undo a delete (within 24 h; 409 RESTORE_EXPIRED / WALLET_DELETED). Balances, budgets and alerts recalculate' })
+  @ApiData(TransactionOut)
+  @ApiErrors(401, 404, 409)
+  restore(@CurrentUser() u: AuthUser, @Param('id', new ParseUUIDPipe({ exceptionFactory: () => new NotFoundException({ code: 'NOT_FOUND', message: 'Transaction not found' }) })) id: string) {
+    return this.svc.restore(u, id);
   }
 
   @Patch(':id')

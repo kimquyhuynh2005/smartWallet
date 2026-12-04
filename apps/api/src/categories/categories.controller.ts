@@ -1,6 +1,6 @@
 import { Controller, Delete, Get, HttpCode, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
-import { CategoryOut, CreateCategorySchema, ListCategoriesQuerySchema, SuggestCategoryBodySchema, SuggestCategoryOut, UpdateCategorySchema } from '@smartwallet/shared';
+import { CategoryImpactOut, CategoryOut, CreateCategorySchema, ListCategoriesQuerySchema, SuggestCategoryBodySchema, SuggestCategoryOut, UpdateCategorySchema } from '@smartwallet/shared';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../common/jwt-auth.guard';
 import { ApiData, ApiErrors, ApiNoContent, ZBody, ZQuery } from '../common/swagger';
@@ -37,6 +37,15 @@ export class CategoriesController {
   @ApiErrors(400, 401, 404, 422)
   create(@CurrentUser() u: AuthUser, @ZBody(CreateCategorySchema) dto: any) {
     return this.svc.create(u.id, dto);
+  }
+
+  @Get(':id/impact')
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOperation({ summary: 'BR-21: what deleting this custom category removes (sub-categories, budgets, personal rules) and how many transactions keep it' })
+  @ApiData(CategoryImpactOut)
+  @ApiErrors(401, 403, 404)
+  impact(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    return this.svc.impact(u.id, id);
   }
 
   @Patch(':id')

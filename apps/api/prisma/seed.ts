@@ -1,6 +1,7 @@
-/* Idempotent seed. `tsx prisma/seed.ts [--reference-only]`
+/* Idempotent seed. `tsx prisma/seed.ts [--reference-only | --reset-demo]`
  * reference data: plans, default categories, global category rules
- * dev data: admin + demo user (skipped with --reference-only; admin password REQUIRED in production, demo skipped) */
+ * dev data: admin + demo user (Free) + premium user (BR-32) (skipped with --reference-only; admin password REQUIRED in production, demo users skipped)
+ * --reset-demo (BR-33, not in production): wipes everything the demo + premium users own and seeds them again, so E2E runs are repeatable */
 import { PrismaClient, CategoryType, WalletType } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { currentBudgetPeriod, normalizeText } from '@smartwallet/shared';
@@ -83,8 +84,24 @@ function rng(seed: number) {
 }
 const round1k = (n: number) => Math.round(n / 1000) * 1000;
 
-async function seedDemo(catId: Map<string, string>) {
-  const demo = await ensureUser('demo@smartwallet.local', 'Nguyễn Minh Anh', process.env.SEED_DEMO_PASSWORD ?? 'Demo@12345', 'USER');
+const PERSONAS = [
+  { email: 'demo@smartwallet.local', fullName: 'Nguyễn Minh Anh', password: () => process.env.SEED_DEMO_PASSWORD ?? 'Demo@12345', premium: false, seed: 261 },
+  // BR-32: a Premium account for the Premium-only paths (12-month trend, CSV import/export, custom thresholds)
+  { email: 'premium@smartwallet.local', fullName: 'Trần Quốc Minh', password: () => process.env.SEED_PREMIUM_PASSWORD ?? 'Premium@12345', premium: true, seed: 977 },
+];
+
+/** open-ended Premium (no end date) so the seeded account never silently falls back to Free */
+async function ensurePremium(userId: string) {
+  const premium = await prisma.plan.findUniqueOrThrow({ where: { code: 'PREMIUM' } });
+  const has = await prisma.subscription.findFirst({ where: { userId, status: 'ACTIVE', planId: premium.id, currentPeriodEnd: null } });
+  if (has) return;
+  await prisma.subscription.updateMany({ where: { userId, status: 'ACTIVE' }, data: { status: 'CANCELED' } });
+  await prisma.subscription.create({ data: { userId, planId: premium.id, status: 'ACTIVE', currentPeriodStart: new Date(), paymentRef: 'seed' } });
+}
+
+async function seedDemo(catId: Map<string, string>, persona = PERSONAS[0]) {
+  const demo = await ensureUser(persona.email, persona.fullName, persona.password(), 'USER');
+  if (persona.premium) await ensurePremium(demo.id);
   if (await prisma.transaction.count({ where: { userId: demo.id } })) return; // already seeded
 
   const mk = (name: string, type: WalletType, openingBalance: bigint, color: string) =>
@@ -95,7 +112,7 @@ async function seedDemo(catId: Map<string, string>) {
     mk('MoMo', 'EWALLET', 300_000n, '#DB2777'),
   ]);
 
-  const rand = rng(261);
+  const rand = rng(persona.seed);
   const pick = <T,>(a: T[]) => a[Math.floor(rand() * a.length)];
   const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
   const E = (n: string) => catId.get(`EXPENSE:${n}`)!;
@@ -154,14 +171,52 @@ async function seedDemo(catId: Map<string, string>) {
   });
 }
 
+/** BR-33: delete every row the seeded personas own (children first, like the 30-day account purge); the users themselves stay */
+async function resetPersonas() {
+  for (const p of PERSONAS) {
+    const u = await prisma.user.findUnique({ where: { email: p.email } });
+    if (!u) continue;
+    const userId = u.id;
+    await prisma.$transaction([
+      prisma.goalContribution.deleteMany({ where: { goal: { userId } } }),
+      prisma.goal.deleteMany({ where: { userId } }),
+      prisma.transaction.deleteMany({ where: { userId } }),
+      prisma.recurringRule.deleteMany({ where: { userId } }),
+      prisma.budget.deleteMany({ where: { userId } }),
+      prisma.categoryRule.deleteMany({ where: { userId } }),
+      prisma.notification.deleteMany({ where: { userId } }),
+      prisma.category.deleteMany({ where: { userId, parentId: { not: null } } }),
+      prisma.category.deleteMany({ where: { userId } }),
+      prisma.wallet.deleteMany({ where: { userId } }),
+      prisma.subscription.deleteMany({ where: { userId } }),
+      prisma.refreshToken.deleteMany({ where: { userId } }),
+      prisma.user.update({
+        where: { id: userId },
+        data: {
+          passwordHash: await bcrypt.hash(p.password(), 12), status: 'ACTIVE', deletedAt: null, emailVerifiedAt: u.emailVerifiedAt ?? new Date(),
+          fullName: p.fullName, locale: 'vi', currency: 'VND', monthStartDay: 1, avatarUrl: null,
+          notificationSettings: { inApp: true, email: true, weeklySummary: true, goalReminders: true },
+        },
+      }),
+    ]);
+    const free = await prisma.plan.findUniqueOrThrow({ where: { code: 'FREE' } });
+    await prisma.subscription.create({ data: { userId, planId: free.id, status: 'ACTIVE', currentPeriodStart: new Date() } });
+    console.log(`reset ${p.email}`);
+  }
+}
+
 async function main() {
   const catId = await seedReference();
   if (process.argv.includes('--reference-only')) return;
+  if (process.argv.includes('--reset-demo')) {
+    if (isProd) throw new Error('--reset-demo is not available in production');
+    await resetPersonas(); // then fall through: the personas are seeded again below
+  }
 
   const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? (isProd ? undefined : 'Admin@12345');
   if (!adminPassword) throw new Error('SEED_ADMIN_PASSWORD is required in production');
   await ensureUser(process.env.SEED_ADMIN_EMAIL ?? 'admin@smartwallet.local', 'SmartWallet Admin', adminPassword, 'ADMIN');
-  if (!isProd) await seedDemo(catId);
+  if (!isProd) for (const persona of PERSONAS) await seedDemo(catId, persona);
 }
 
 main()

@@ -11,8 +11,8 @@ beforeAll(async () => {
 });
 afterAll(async () => { await ctx.app.close(); });
 
-const PUBLIC = new Set(['/health', '/api/v1/auth/register', '/api/v1/auth/verify-email', '/api/v1/auth/login', '/api/v1/auth/refresh', '/api/v1/auth/logout', '/api/v1/auth/forgot-password', '/api/v1/auth/reset-password', '/api/v1/auth/google', '/api/v1/auth/google/callback']);
-const NO_BODY = new Set(['post /api/v1/auth/refresh', 'post /api/v1/auth/logout', 'post /api/v1/subscriptions/mock-checkout', 'post /api/v1/notifications/read-all', 'patch /api/v1/notifications/{id}/read', 'post /api/v1/transactions/import/{importId}/confirm:never']);
+const PUBLIC = new Set(['/health', '/api/v1/auth/register', '/api/v1/auth/verify-email', '/api/v1/auth/login', '/api/v1/auth/refresh', '/api/v1/auth/logout', '/api/v1/auth/forgot-password', '/api/v1/auth/reset-password', '/api/v1/auth/resend-verification', '/api/v1/auth/google', '/api/v1/auth/google/callback']);
+const NO_BODY = new Set(['post /api/v1/auth/refresh', 'post /api/v1/auth/logout', 'post /api/v1/subscriptions/mock-checkout', 'post /api/v1/notifications/read-all', 'patch /api/v1/notifications/{id}/read', 'post /api/v1/subscriptions/cancel', 'post /api/v1/me/sessions/revoke-others', 'post /api/v1/transactions/{id}/restore', 'post /api/v1/transactions/import/{importId}/confirm:never']);
 const methods = ['get', 'post', 'patch', 'delete'];
 
 /** Every route Express actually serves under /api/v1, as "method /path/{param}" */
@@ -86,7 +86,7 @@ describe('OpenAPI document', () => {
 
   it('documents the transaction filters, pagination and sort as query parameters', () => {
     const names = doc.paths['/api/v1/transactions'].get.parameters.map((p: any) => p.name).sort();
-    expect(names).toEqual(['categoryId', 'from', 'limit', 'maxAmount', 'minAmount', 'page', 'q', 'sort', 'to', 'type', 'walletId']);
+    expect(names).toEqual(['categoryId', 'from', 'includeChildren', 'limit', 'maxAmount', 'minAmount', 'page', 'q', 'sort', 'to', 'type', 'walletId']);
     const limit = doc.paths['/api/v1/transactions'].get.parameters.find((p: any) => p.name === 'limit');
     expect(limit.schema).toMatchObject({ maximum: 100 });
   });

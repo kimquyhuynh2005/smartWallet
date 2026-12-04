@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { Prisma, Transaction } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { MAX_RECEIPT_BYTES } from '@smartwallet/shared';
@@ -14,6 +14,8 @@ import { TransactionsRepository } from './transactions.repository';
 
 const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const RECEIPT_TTL = 300;
+/** BR-19: a deleted transaction can be restored for this long (the UNDO toast needs seconds; a day covers a closed tab) */
+export const RESTORE_WINDOW_MS = 24 * 3600_000;
 const SORTS: Record<string, Prisma.TransactionOrderByWithRelationInput[]> = {
   'occurredAt:desc': [{ occurredAt: 'desc' }, { createdAt: 'desc' }],
   'occurredAt:asc': [{ occurredAt: 'asc' }, { createdAt: 'asc' }],
@@ -23,7 +25,7 @@ const SORTS: Record<string, Prisma.TransactionOrderByWithRelationInput[]> = {
 
 export interface ListQuery {
   page: number; limit: number; sort: string; from?: string; to?: string; type?: 'INCOME' | 'EXPENSE' | 'TRANSFER';
-  walletId?: string; categoryId?: string; minAmount?: number; maxAmount?: number; q?: string;
+  walletId?: string; categoryId?: string; includeChildren?: boolean; minAmount?: number; maxAmount?: number; q?: string;
 }
 
 /** Date-only bounds are Vietnam calendar days; `to` is inclusive. */
@@ -111,16 +113,20 @@ export class TransactionsService {
   /** TXN-03 */
   async list(user: AuthUser, q: ListQuery) {
     const range = dateBounds(q.from, q.to);
+    // BR-22: the category and its sub-categories (the user's own and any system children)
+    const categoryIds = q.categoryId && q.includeChildren
+      ? [q.categoryId, ...(await this.prisma.category.findMany({ where: { parentId: q.categoryId, OR: [{ userId: null }, { userId: user.id }] }, select: { id: true } })).map((c) => c.id)]
+      : null;
     const where: Prisma.TransactionWhereInput = {
       userId: user.id,
       deletedAt: null,
       ...(q.type ? { type: q.type } : {}),
-      ...(q.categoryId ? { categoryId: q.categoryId } : {}),
+      ...(categoryIds ? { categoryId: { in: categoryIds } } : q.categoryId ? { categoryId: q.categoryId } : {}),
       ...(range.gte || range.lte ? { occurredAt: range } : {}),
       ...(q.minAmount !== undefined || q.maxAmount !== undefined
         ? { amount: { ...(q.minAmount !== undefined ? { gte: BigInt(q.minAmount) } : {}), ...(q.maxAmount !== undefined ? { lte: BigInt(q.maxAmount) } : {}) } }
         : {}),
-      ...(q.q ? { note: { contains: q.q, mode: 'insensitive' as const } } : {}),
+      ...(q.q ? { id: { in: await this.repo.idsWithNote(user.id, q.q) } } : {}), // BR-24: "ca phe" finds "Cà phê"
       ...(q.walletId ? { OR: [{ walletId: q.walletId }, { transferWalletId: q.walletId }] } : {}),
     };
     const [rows, total] = await this.repo.page(where, SORTS[q.sort] ?? SORTS['occurredAt:desc'], (q.page - 1) * q.limit, q.limit);
@@ -165,6 +171,24 @@ export class TransactionsService {
       return t;
     });
     await this.afterCommit(user.id, 'deleted', [], [prev]);
+  }
+
+  /**
+   * BR-19: undo a delete. Only rows deleted in the last 24 h whose wallets still exist; the restore is a money write like any other
+   * (one DB transaction, then cache invalidation + transaction.changed, so budgets and alerts see the money again).
+   */
+  async restore(user: AuthUser, id: string) {
+    const row = await this.prisma.$transaction(async (tx) => {
+      const t = await tx.transaction.findFirst({ where: { id, userId: user.id, deletedAt: { not: null } } });
+      if (!t) throw this.notFound();
+      if (t.deletedAt!.getTime() < Date.now() - RESTORE_WINDOW_MS) throw new ConflictException({ code: 'RESTORE_EXPIRED', message: 'Deleted transactions can be restored for 24 hours' });
+      const walletIds = [t.walletId, ...(t.transferWalletId ? [t.transferWalletId] : [])];
+      const live = await tx.wallet.count({ where: { id: { in: walletIds }, userId: user.id, deletedAt: null } });
+      if (live !== walletIds.length) throw new ConflictException({ code: 'WALLET_DELETED', message: 'The wallet of this transaction was deleted' });
+      return this.repo.update(id, { deletedAt: null }, tx);
+    });
+    await this.afterCommit(user.id, 'restored', [row], []);
+    return this.present(row);
   }
 
   /** TXN-01: private S3 bucket, size-capped pre-signed POST. The client uploads straight to S3, then sends `receiptKey` with the transaction. */

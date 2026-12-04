@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { db, iso } from './db';
-import { boundsFor, budgetsOfPeriod, limitsOf, userTxns } from './logic';
+import { db, iso, SYSTEM_CATEGORIES } from './db';
+import { boundsFor, budgetsOfPeriod, limitsOf, txnView, userTxns } from './logic';
 import { moreHandlers } from './more-handlers';
 
 /**
@@ -26,6 +26,32 @@ export function extraHandlers(h: Helpers) {
     h.route('get', '/goals/:id/contributions', ({ user, params }: any) => {
       const g = db.goals.find((x) => x.id === params.id && x.userId === user.id && !x.deletedAt);
       return g ? h.json(db.contributions.filter((c) => c.goalId === g.id).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))) : h.notFound();
+    }),
+    // BR-02 one goal (the real API has it since the backend track)
+    h.route('get', '/goals/:id', ({ user, params }: any) => {
+      const g = db.goals.find((x) => x.id === params.id && x.userId === user.id && !x.deletedAt);
+      return g ? h.json(h.goalView(g)) : h.notFound();
+    }),
+    // BR-19 undo a delete within 24 h
+    h.route('post', '/transactions/:id/restore', ({ user, params }: any) => {
+      const t = db.txns.find((x) => x.id === params.id && x.userId === user.id && x.deletedAt);
+      if (!t) return h.notFound();
+      if (Date.parse(t.deletedAt!) < Date.now() - 86_400_000) return h.fail(409, 'RESTORE_EXPIRED', 'Deleted transactions can be restored for 24 hours');
+      t.deletedAt = null;
+      return h.json(txnView(t));
+    }),
+    // BR-21 what deleting a category takes with it
+    h.route('get', '/categories/:id/impact', ({ user, params }: any) => {
+      if (SYSTEM_CATEGORIES.some((x) => x.id === params.id)) return h.fail(403, 'SYSTEM_CATEGORY_READONLY', 'Default categories cannot be changed or deleted');
+      const c = db.categories.find((x) => x.id === params.id && x.userId === user.id);
+      if (!c) return h.notFound();
+      const ids = [c.id, ...db.categories.filter((x) => x.parentId === c.id).map((x) => x.id)];
+      return h.json({
+        children: ids.length - 1,
+        budgets: db.budgets.filter((b) => b.userId === user.id && !b.deletedAt && b.categoryId && ids.includes(b.categoryId)).length,
+        rules: 0,
+        transactions: userTxns(user.id).filter((t) => t.categoryId && ids.includes(t.categoryId)).length,
+      });
     }),
     // #3 unread count for the bell badge
     h.route('get', '/notifications/unread-count', ({ user }: any) => h.json({ unread: db.notifications.filter((n) => n.userId === user.id && !n.readAt).length })),

@@ -35,7 +35,7 @@ export class RecurringController {
   @Patch(':id')
   @Owned('recurringRule')
   @IdParam
-  @ApiOperation({ summary: 'Update a rule (affects future runs only)' })
+  @ApiOperation({ summary: 'Update a rule (affects future runs only). BR-18: isActive=false pauses it; resuming skips the runs missed while paused' })
   @ApiData(RecurringRuleOut)
   @ApiErrors(400, 401, 404, 409, 422)
   update(@CurrentUser() u: AuthUser, @Param('id') id: string, @ZBody(UpdateRecurringRuleSchema) dto: any) {

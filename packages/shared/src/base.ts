@@ -18,3 +18,11 @@ export type TransactionType = z.infer<typeof TransactionType>;
 
 // ---- Money: integer VND (BIGINT in DB). Transported as number (safe up to 9e15). ----
 export const Money = z.number().int().safe();
+
+// ---- Password policy (register, reset, change password) ----
+export const PasswordSchema = z
+  .string()
+  .min(8)
+  .max(72) // bcrypt only uses the first 72 bytes
+  .regex(/[A-Za-z]/, 'must contain a letter')
+  .regex(/\d/, 'must contain a digit');

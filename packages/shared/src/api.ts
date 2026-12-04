@@ -39,9 +39,10 @@ export const TransactionQuerySchema = z
     type: TransactionType.optional(),
     walletId: Uuid.optional(), // matches source or destination wallet of a transfer
     categoryId: Uuid.optional(),
+    includeChildren: boolString.optional(), // BR-22: categoryId also matches its sub-categories
     minAmount: z.coerce.number().int().min(0).optional(),
     maxAmount: z.coerce.number().int().min(0).optional(),
-    q: z.string().trim().min(1).max(100).optional(), // keyword in note, case-insensitive
+    q: z.string().trim().min(1).max(100).optional(), // keyword in note, case- and accent-insensitive (BR-24)
   })
   .strict()
   .refine((v) => v.minAmount === undefined || v.maxAmount === undefined || v.minAmount <= v.maxAmount, { message: 'minAmount must be <= maxAmount' });
@@ -67,7 +68,11 @@ export const ReceiptUploadSchema = z
 // ---------------- CSV import (TXN-06) ----------------
 export const ImportCsvBodySchema = z.object({ walletId: Uuid }).strict();
 export const ConfirmImportSchema = z
-  .object({ includeDuplicates: z.boolean().default(false), excludeLines: z.array(z.number().int().min(1)).max(MAX_CSV_ROWS).default([]) })
+  .object({
+    includeDuplicates: z.boolean().default(false),
+    excludeLines: z.array(z.number().int().min(1)).max(MAX_CSV_ROWS).default([]),
+    rows: z.array(z.object({ line: z.number().int().min(1), categoryId: Uuid.nullable() }).strict()).max(MAX_CSV_ROWS).default([]), // BR-20: per-row category override
+  })
   .strict();
 
 // ---------------- recurring rules (TXN-05) ----------------
@@ -82,6 +87,7 @@ const RecurringBase = z
     interval: z.number().int().min(1).max(365).default(1),
     nextRunAt: IsoDateTime,
     endAt: IsoDateTime.nullable().optional(),
+    isActive: z.boolean().optional(), // BR-18: paused rules generate nothing
   })
   .strict();
 export const CreateRecurringRuleSchema = RecurringBase.refine((v) => !v.endAt || new Date(v.endAt) > new Date(v.nextRunAt), { message: 'endAt must be after nextRunAt' });
@@ -158,6 +164,7 @@ export const ContributionResultOut = z.object({ contribution: ContributionOut, g
 export const RecurringRuleOut = z.object({
   id: Uuid, walletId: Uuid, categoryId: Uuid.nullable(), type: CategoryType, amount: Money, note: z.string().nullable(),
   frequency: Frequency, interval: z.number().int(), nextRunAt: IsoDateTime, endAt: IsoDateTime.nullable(), createdAt: IsoDateTime, updatedAt: IsoDateTime,
+  isActive: z.boolean().optional(), // BR-18 (always sent by the API; optional so older mocks still parse)
 });
 export const ReceiptUploadOut = z.object({ key: z.string(), url: z.string(), fields: z.record(z.string()), maxBytes: z.number().int(), expiresIn: z.number().int() });
 export const ImportRowOut = z.object({

@@ -18,7 +18,7 @@ export interface TxSnapshot {
  */
 export interface TransactionChangedEvent {
   userId: string;
-  action: 'created' | 'updated' | 'deleted' | 'imported' | 'generated' | 'wallet_deleted';
+  action: 'created' | 'updated' | 'deleted' | 'restored' | 'imported' | 'generated' | 'wallet_deleted';
   current: TxSnapshot[];
   previous: TxSnapshot[];
 }

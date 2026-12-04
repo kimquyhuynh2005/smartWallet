@@ -15,6 +15,8 @@ export interface TriggeredAlert {
   categoryId: string | null;
   percentUsed: number;
   message: string;
+  messageVi?: string;
+  messageEn?: string;
 }
 
 /**
@@ -102,7 +104,7 @@ export class BudgetEvaluator {
           message: { en: `${percentUsed}% of ${en} used`, vi: `Đã dùng ${percentUsed}% ngân sách ${vi}` },
           payload: { budgetId: b.id, categoryId: b.categoryId, categoryName: { en: cat?.nameEn ?? null, vi: cat?.nameVi ?? null }, threshold, percentUsed, spent: Number(now), limit: Number(b.limitAmount), period: bounds.label },
         });
-        if (result?.inApp) alerts.push({ id: result.notification.id, type, threshold, budgetId: b.id, categoryId: b.categoryId, percentUsed, message: result.notification.message });
+        if (result?.inApp) alerts.push({ id: result.notification.id, type, threshold, budgetId: b.id, categoryId: b.categoryId, percentUsed, message: result.notification.message, messageVi: result.notification.messageVi, messageEn: result.notification.messageEn });
       }
     }
     return alerts;

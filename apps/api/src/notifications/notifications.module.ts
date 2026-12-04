@@ -1,6 +1,6 @@
 import { Controller, Get, HttpCode, Module, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
-import { NotificationOut, NotificationQuerySchema, NotificationSettingsSchema, ReadAllOut, UpdateNotificationSettingsSchema } from '@smartwallet/shared';
+import { NotificationOut, NotificationQuerySchema, NotificationSettingsSchema, ReadAllOut, UnreadCountOut, UpdateNotificationSettingsSchema } from '@smartwallet/shared';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../common/jwt-auth.guard';
 import { Owned, OwnershipGuard } from '../common/ownership.guard';
@@ -22,6 +22,14 @@ export class NotificationsController {
   @ApiErrors(400, 401)
   list(@CurrentUser() u: AuthUser, @ZQuery(NotificationQuerySchema) q: { page: number; limit: number; unread?: boolean }) {
     return this.svc.list(u, q);
+  }
+
+  @Get('unread-count')
+  @ApiOperation({ summary: 'BR-15: number of unread notifications (bell badge)' })
+  @ApiData(UnreadCountOut)
+  @ApiErrors(401)
+  unreadCount(@CurrentUser() u: AuthUser) {
+    return this.svc.unreadCount(u);
   }
 
   @Post('read-all')

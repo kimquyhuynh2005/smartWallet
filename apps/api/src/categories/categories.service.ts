@@ -96,6 +96,18 @@ export class CategoriesService {
     });
   }
 
+  /** BR-21: what deleting this category would take with it (its sub-categories, their budgets and personal rules); transactions are only counted, they keep the category */
+  async impact(userId: string, id: string) {
+    await this.findOwn(userId, id);
+    const ids = [id, ...(await this.prisma.category.findMany({ where: { parentId: id, userId, deletedAt: null }, select: { id: true } })).map((c) => c.id)];
+    const [budgets, rules, transactions] = await Promise.all([
+      this.prisma.budget.count({ where: { userId, categoryId: { in: ids }, deletedAt: null } }),
+      this.prisma.categoryRule.count({ where: { userId, categoryId: { in: ids }, deletedAt: null } }),
+      this.prisma.transaction.count({ where: { userId, categoryId: { in: ids }, deletedAt: null } }),
+    ]);
+    return { children: ids.length - 1, budgets, rules, transactions };
+  }
+
   async loadRules(userId: string): Promise<SuggestRule[]> {
     const rows = await this.prisma.categoryRule.findMany({ where: { deletedAt: null, OR: [{ userId: null }, { userId }], category: { deletedAt: null } } });
     return rows.map((r) => ({ keyword: r.keyword, categoryId: r.categoryId, weight: r.weight, isUser: r.userId !== null }));

@@ -13,6 +13,7 @@ export interface ApplyTemplateInput {
   monthlyIncome: number;
   period?: string;
   overwrite: boolean;
+  dryRun?: boolean; // BR-16: same computation, nothing written
   groups?: { name: string; percent: number; categoryIds: string[] }[];
 }
 
@@ -58,6 +59,8 @@ export class BudgetTemplateService {
 
     const { limits } = await this.plans.forUser(user.id);
     let created = 0, updated = 0, skipped = 0, truncated = 0;
+    const preview: { categoryId: string | null; limitAmount: number; action: 'create' | 'update' | 'skip' | 'truncated' }[] = [];
+    const write = !dto.dryRun;
     await this.prisma.$transaction(async (tx) => {
       const existing = await tx.budget.findMany({ where: { userId: user.id, period: bounds.periodStart } });
       const byCat = new Map(existing.map((b) => [b.categoryId, b]));
@@ -65,20 +68,25 @@ export class BudgetTemplateService {
       for (const w of wanted) {
         const cur = byCat.get(w.categoryId);
         if (cur && !cur.deletedAt) {
-          if (dto.overwrite) { await tx.budget.update({ where: { id: cur.id }, data: { limitAmount: BigInt(w.limit) } }); updated++; } else skipped++;
+          if (dto.overwrite) {
+            if (write) await tx.budget.update({ where: { id: cur.id }, data: { limitAmount: BigInt(w.limit) } });
+            updated++; preview.push({ categoryId: w.categoryId, limitAmount: w.limit, action: 'update' });
+          } else { skipped++; preview.push({ categoryId: w.categoryId, limitAmount: w.limit, action: 'skip' }); }
         } else if (limits.max_budgets !== null && active >= limits.max_budgets) {
           truncated++; // plan is full: the biggest budgets were created first, the smallest are dropped
+          preview.push({ categoryId: w.categoryId, limitAmount: w.limit, action: 'truncated' });
         } else {
-          if (cur) await tx.budget.update({ where: { id: cur.id }, data: { limitAmount: BigInt(w.limit), rolloverAmount: 0n, deletedAt: null } });
-          else await tx.budget.create({ data: { userId: user.id, period: bounds.periodStart, categoryId: w.categoryId, limitAmount: BigInt(w.limit) } });
-          created++; active++;
+          if (write && cur) await tx.budget.update({ where: { id: cur.id }, data: { limitAmount: BigInt(w.limit), rolloverAmount: 0n, deletedAt: null } });
+          else if (write) await tx.budget.create({ data: { userId: user.id, period: bounds.periodStart, categoryId: w.categoryId, limitAmount: BigInt(w.limit) } });
+          created++; active++; preview.push({ categoryId: w.categoryId, limitAmount: w.limit, action: 'create' });
         }
       }
     });
-    await this.cache.bump(user.id);
+    if (write) await this.cache.bump(user.id);
     return {
       period: bounds.label, template: dto.template, totalBudget: plan.total, reservedForSavings: plan.reservedForSavings,
-      created, updated, skipped, truncatedByPlan: truncated, budgets: await this.budgets.listForPeriod(user.id, bounds),
+      created, updated, skipped, truncatedByPlan: truncated, budgets: write ? await this.budgets.listForPeriod(user.id, bounds) : [],
+      dryRun: !write, preview,
     };
   }
 }

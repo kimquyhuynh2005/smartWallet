@@ -26,7 +26,7 @@ const user = (over: Record<string, unknown> = {}) => ({
 function setup() {
   const prisma: any = {
     user: { findUnique: jest.fn(), findFirst: jest.fn(), create: jest.fn(async ({ data }: any) => ({ id: 'new', locale: 'vi', ...data })), update: jest.fn() },
-    refreshToken: { findFirst: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+    refreshToken: { findFirst: jest.fn(), create: jest.fn(async () => ({ id: 'rt-new' })), update: jest.fn(), updateMany: jest.fn() },
     $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
   };
   const redis = new FakeRedis();
@@ -80,6 +80,7 @@ describe('AUTH-02 login + AUTH-05 lockout', () => {
     prisma.user.findFirst.mockResolvedValue(user());
     const { accessToken, refreshToken } = await svc.login({ email: 'a@b.com', password: PASSWORD }, 'jest');
     const claims: any = jwt.verify(accessToken);
+    expect(claims.sid).toBe('rt-new'); // BR-05: the session = the refresh-token row issued with this access token
     expect(claims.sub).toBe('u1');
     expect(claims.exp - claims.iat).toBe(900);
     const stored = prisma.refreshToken.create.mock.calls[0][0].data;

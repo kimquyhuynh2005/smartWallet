@@ -1,10 +1,11 @@
-import { Controller, Delete, Get, HttpCode, Module, Patch, Post, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { BudgetOut, DeleteAccountSchema, OnboardingSchema, UpdateProfileSchema, WalletOut } from '@smartwallet/shared';
+import { Controller, Delete, Get, HttpCode, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import { BudgetOut, ChangePasswordSchema, DeleteAccountSchema, OnboardingSchema, SessionOut, UpdateProfileSchema, WalletOut } from '@smartwallet/shared';
 import { z } from 'zod';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../common/jwt-auth.guard';
 import { ApiData, ApiErrors, ApiNoContent, ZBody } from '../common/swagger';
+import { AccountService } from './account.service';
 import { UsersService } from './users.service';
 
 const dt = z.string().datetime();
@@ -20,7 +21,7 @@ const OnboardingOut = z.object({ wallet: WalletOut, budgets: z.array(BudgetOut) 
 @UseGuards(JwtAuthGuard)
 @Controller('me')
 export class UsersController {
-  constructor(private svc: UsersService) {}
+  constructor(private svc: UsersService, private account: AccountService) {}
 
   @Get()
   @ApiOperation({ summary: 'USER-01: my profile' })
@@ -46,7 +47,35 @@ export class UsersController {
   @ApiData(OnboardingOut, { status: 201 })
   @ApiErrors(400, 401, 409)
   onboarding(@CurrentUser() u: AuthUser, @ZBody(OnboardingSchema) dto: any) { return this.svc.onboard(u.id, dto); }
+
+  @Post('password')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'BR-04: change my password (current one required); every other session is signed out' })
+  @ApiNoContent()
+  @ApiErrors(400, 401, 409)
+  changePassword(@CurrentUser() u: AuthUser, @ZBody(ChangePasswordSchema) dto: any) { return this.account.changePassword(u, dto); }
+
+  @Get('sessions')
+  @ApiOperation({ summary: 'BR-05: my signed-in sessions (live refresh tokens), current first' })
+  @ApiData(SessionOut, { array: true })
+  @ApiErrors(401)
+  sessions(@CurrentUser() u: AuthUser) { return this.account.sessions(u); }
+
+  @Post('sessions/revoke-others')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'BR-05: sign out every session except this one' })
+  @ApiNoContent()
+  @ApiErrors(401)
+  revokeOthers(@CurrentUser() u: AuthUser) { return this.account.revokeOthers(u); }
+
+  @Delete('sessions/:id')
+  @HttpCode(204)
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOperation({ summary: 'BR-05: sign out one session (409 CURRENT_SESSION for this one: use log out)' })
+  @ApiNoContent()
+  @ApiErrors(401, 404, 409)
+  revoke(@CurrentUser() u: AuthUser, @Param('id', new ParseUUIDPipe({ exceptionFactory: () => new NotFoundException({ code: 'NOT_FOUND', message: 'Session not found' }) })) id: string) { return this.account.revoke(u, id); }
 }
 
-@Module({ controllers: [UsersController], providers: [UsersService], exports: [UsersService] })
+@Module({ controllers: [UsersController], providers: [UsersService, AccountService], exports: [UsersService] })
 export class UsersModule {}

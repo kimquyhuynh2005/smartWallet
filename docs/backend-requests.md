@@ -13,6 +13,45 @@ Start with [backend-handoff.md](backend-handoff.md) for the priority order (P1/P
 
 Every screen already degrades quietly (no retry storm, no error toast) while an endpoint answers 404, so items can ship in any order.
 
+## Backend track status (2026-11-25)
+
+The API now ships BR-01..BR-06, BR-08..BR-28 and BR-31..BR-34 (unit + Supertest integration tests, `apps/api/openapi.json` regenerated, migration `20261125000000_br_backend_requests`). Still open: **BR-07** (avatar upload URL), **BR-29** (PDF export, receipt delete), **BR-30** (Google smoke test with real credentials).
+
+What is left is **web work** (steps 2-4 above). The MSW handlers stay because mock mode needs them (three were added for the new operations `GET /goals/:id`, `POST /transactions/:id/restore`, `GET /categories/:id/impact`), but the workarounds named in the tables can now be deleted and the `BR-nn` `test.fixme` E2E un-skipped. Contract details the web should know (differences from the mock in **bold**):
+
+| ID | What the API does |
+|----|----|
+| BR-01 | `GET /subscriptions/me` -> `{plan, limits, usage:{wallets,budgets,goals}, currentPeriodEnd, cancelAtPeriodEnd, premiumPriceVnd}` |
+| BR-02 | `GET /goals/:id` (GoalOut); `GET /goals/:id/contributions?page&limit` (default limit 50) -> **`{data:[...], meta}`**, newest first |
+| BR-03 | `POST /auth/resend-verification {email}` -> always 204; at most one mail per account per minute |
+| BR-04 | `POST /me/password` -> 204; 400 `WRONG_PASSWORD`; **409 `NO_PASSWORD`** for Google-only accounts; the other sessions are signed out, this one stays |
+| BR-05 | `GET /me/sessions` (session = live refresh token; `device` from the User-Agent, e.g. "Chrome on Windows"; **`place` is `""`** because no IP/geo is stored), `DELETE /me/sessions/:id` (409 `CURRENT_SESSION`), `POST /me/sessions/revoke-others`. The access token carries `sid` |
+| BR-06 | `POST /subscriptions/cancel` -> **`{plan:'PREMIUM', currentPeriodEnd, cancelAtPeriodEnd:true}`**: Premium stays until the paid period ends, then Free (data kept). An admin-granted Premium (no end date) drops to Free at once. 409 `NOT_PREMIUM` for Free users |
+| BR-08 | `GET /reports/top-notes?period&type&limit&walletId` |
+| BR-09 | `rollup=parent` on `/reports/by-category`; `walletId` on `/reports/by-category`, `/daily`, `/trend`, `/top-notes` (not on the cached dashboard) |
+| BR-10 | `PATCH /admin/users/:id {status?, plan?}` (409 `CANNOT_MODIFY_SELF` / `CANNOT_MODIFY_ADMIN`; a lock signs the user out everywhere; plan PREMIUM = admin grant without end date); `GET /admin/users?q&page&limit` (default limit 100) |
+| BR-11 | `GET /admin/stats/growth?months=2..24` (calendar months in Vietnam time; counts USER accounts) |
+| BR-12 | `/admin/categories` CRUD. **409 `TEMPLATE_CATEGORY`** when deleting or renaming (nameEn) a category the 50/30/20 / 6 Jars templates use; 409 `CATEGORY_EXISTS`. Delete also removes its budgets and keyword rules (any user), like CAT-02 |
+| BR-13 | `/admin/category-rules`: **ids are UUIDs** (the mock used `categoryId` + keyword); keyword stored normalised; 409 `RULE_EXISTS`; optional `weight` 1-10 |
+| BR-14 | `GET /admin/plans` -> `{code, name, priceVnd, limits, users}`; `PATCH /admin/plans/:code {limits?, priceVnd?}` (limits must carry all four keys) |
+| BR-15 | `GET /notifications/unread-count` -> `{unread}` |
+| BR-16 | `POST /budgets/apply-template {dryRun:true}` -> `budgets: []` plus `preview:[{categoryId, limitAmount, action: create/update/skip/truncated}]` (the real 3-month split and the Free-plan cut). The onboarding wizard can call it too (a new user has no history, so it is the even split) |
+| BR-17 | `POST /me/onboarding` accepts `budgets:[{categoryId or null, limitAmount}]`; when present it replaces the template, in the same DB transaction as the wallet. Over the plan = 403 `PLAN_LIMIT_REACHED` (nothing is silently dropped) |
+| BR-18 | `isActive` on recurring rules (create / PATCH / output); resuming skips the runs missed while paused |
+| BR-19 | `POST /transactions/:id/restore` within 24 h (409 `RESTORE_EXPIRED`, 409 `WALLET_DELETED`); balances, budgets and alerts recalculate |
+| BR-20 | confirm body `rows:[{line, categoryId or null}]` (422 `UNKNOWN_LINE` / `CATEGORY_TYPE_MISMATCH`, checked before the preview is consumed); overrides teach the categorizer (CAT-04). **Confirmed**: headers are matched by name (en + vi: date/ngày, amount/số tiền, note/nội dung/mô tả/ghi chú, type/loại, category/danh mục); without a type column a negative amount is EXPENSE and a positive one INCOME |
+| BR-21 | `GET /categories/:id/impact` -> `{children, budgets, rules, transactions}` (403 for a default category) |
+| BR-22 | `GET /transactions?categoryId=&includeChildren=true` |
+| BR-23 | `previous:{period, income, expense, net}` on `GET /reports/dashboard` |
+| BR-24 | `q` on `GET /transactions` ignores case and Vietnamese diacritics (SQL `translate()`, no extension needed); `%` and `_` are literal |
+| BR-25 | `GET /me` `onboarded:true` for ADMIN |
+| BR-26 | every notification and `TriggeredAlert` also carries `messageVi` and `messageEn` (`message` still follows the user's locale) |
+| BR-27 | `GET /admin/users` is always `{data:[...], meta}` |
+| BR-28 | the price lives in `plans.price_vnd`: `premiumPriceVnd` on `GET /subscriptions/me`, editable via `PATCH /admin/plans/PREMIUM` |
+| BR-31 | dev only (`NODE_ENV!=='production'` and `DEV_ENDPOINTS!=='off'`): `GET /dev/mail/:email` (outside `/api/v1`, not in OpenAPI) -> newest first `[{to, subject, text, links, token, sentAt}]` of what the console mail transport sent (last 200, in memory) |
+| BR-32 | seeded `premium@smartwallet.local` / `Premium@12345` (`SEED_PREMIUM_PASSWORD`), open-ended Premium, own demo data |
+| BR-33 | `npm run seed:reset -w @smartwallet/api`: wipes and re-seeds the demo + premium users (refused in production) |
+
 ## Master list
 
 Status: **mocked** = exists only in MSW; **workaround** = the UI does something client-side instead; **proposal** = nothing is built on either side; **ok** = no change needed (FYI).
@@ -21,50 +60,50 @@ Status: **mocked** = exists only in MSW; **workaround** = the UI does something 
 
 | ID | Endpoint (proposed) | Used by | Behaviour on the real API today | Old ref | Status |
 |----|--------------------|---------|----------------------------------|---------|--------|
-| BR-01 | `GET /subscriptions/me` -> `{plan, limits, usage:{wallets,budgets,goals}, currentPeriodEnd}` (or `planLimits` on `GET /me`) | plan dialog ("3/3 ví"), /plans usage, budgets header | 404: falls back to the profile plan and the static Free limits | #1, #15, B, C2 | mocked |
-| BR-02 | `GET /goals/:id/contributions` (paginated) and `GET /goals/:id` | goal detail timeline | 404: "no contribution history yet" empty state; detail picks the goal from the list | #2, C | mocked |
-| BR-03 | `POST /auth/resend-verification {email}` | check-email, login | button hidden in real mode; an expired 24 h link strands the user | #7 | mocked |
-| BR-04 | `POST /me/password {currentPassword,newPassword}`; wrong current password = 400 `WRONG_PASSWORD`; revoke other refresh tokens | settings > security | 404: tab shows a quiet "not available" note | #8, S1 | mocked |
-| BR-05 | `GET /me/sessions`, `DELETE /me/sessions/:id`, `POST /me/sessions/revoke-others` (device, place, last active, `current`) | settings > security | 404: quiet note | S2 | mocked |
-| BR-06 | `POST /subscriptions/cancel` (Premium -> Free at period end, data kept) | /plans | 404 (mock checkout/cancel only) | S3 | mocked |
-| BR-07 | `POST /me/avatar/upload-url` (pre-signed, like receipts) | settings > profile | not built; UI offers preset avatars as data URLs in `avatarUrl` | #9, S4 | workaround |
-| BR-08 | `GET /reports/top-notes?period=&type=&limit=` -> `{period, items:[{note,count,total}]}` | reports | 404: card says it is not available | R1, C1 | mocked |
-| BR-09 | `GET /reports/by-category?rollup=parent` and a `walletId` filter on `/reports/*` | reports donut, "how much with MoMo?" | not built; flat categories only | #10, #11, R2 | proposal |
-| BR-10 | `PATCH /admin/users/:id {status?, plan?}` and `GET /admin/users?q&page&limit` | admin users (lock, unlock, change plan, search) | 404: users list (flat 100) works; lock/plan actions do nothing useful | #5, A1 | mocked |
-| BR-11 | `GET /admin/stats/growth?months=` -> `{months, points:[{period,newUsers,totalUsers,premium}]}` | admin overview charts | 404: quiet panel | A2, C4 | mocked |
-| BR-12 | `GET/POST/PATCH/DELETE /admin/categories` (default categories, `user_id` NULL) | admin > categories | 404: quiet panel | #6, A3 | mocked |
-| BR-13 | `GET/POST/DELETE /admin/category-rules` (global keywords; the categorizer reads them) | admin > keywords | 404: quiet panel | A4 | mocked |
-| BR-14 | `GET /admin/plans`, `PATCH /admin/plans/:code {limits}` (`plans.limits` JSONB, null = unlimited) | admin > plans | 404: quiet panel | A5 | mocked |
-| BR-15 | `GET /notifications/unread-count` | none (the bell reads `meta.total` of `?unread=true&limit=1`) | optional, saves one small query | #3 | ok (unused mock) |
-| BR-34 | `GET /reports/streak` -> `{current, best, lastDay}`: consecutive Vietnam days (ending today) whose total EXPENSE spending was <= the daily safe amount (total budget limit / days of the period; transfers and income ignored; days before the first expense do not count; best = longest run in the last 60 days; `lastDay` = last qualifying day or null) | dashboard saving-streak card | 404: the card computes the same rule client-side from `GET /transactions?type=EXPENSE&from=` (last 60 days, up to 5 pages) and the total budget of the dashboard; the 7-day dots are always client-side | new | mocked + workaround |
+| BR-01 | `GET /subscriptions/me` -> `{plan, limits, usage:{wallets,budgets,goals}, currentPeriodEnd}` (or `planLimits` on `GET /me`) | plan dialog ("3/3 ví"), /plans usage, budgets header | 404: falls back to the profile plan and the static Free limits | #1, #15, B, C2 | shipped |
+| BR-02 | `GET /goals/:id/contributions` (paginated) and `GET /goals/:id` | goal detail timeline | 404: "no contribution history yet" empty state; detail picks the goal from the list | #2, C | shipped |
+| BR-03 | `POST /auth/resend-verification {email}` | check-email, login | button hidden in real mode; an expired 24 h link strands the user | #7 | shipped |
+| BR-04 | `POST /me/password {currentPassword,newPassword}`; wrong current password = 400 `WRONG_PASSWORD`; revoke other refresh tokens | settings > security | 404: tab shows a quiet "not available" note | #8, S1 | shipped |
+| BR-05 | `GET /me/sessions`, `DELETE /me/sessions/:id`, `POST /me/sessions/revoke-others` (device, place, last active, `current`) | settings > security | 404: quiet note | S2 | shipped |
+| BR-06 | `POST /subscriptions/cancel` (Premium -> Free at period end, data kept) | /plans | 404 (mock checkout/cancel only) | S3 | shipped |
+| BR-07 | `POST /me/avatar/upload-url` (pre-signed, like receipts) | settings > profile | not built; UI offers preset avatars as data URLs in `avatarUrl` | #9, S4 | open (not built) |
+| BR-08 | `GET /reports/top-notes?period=&type=&limit=` -> `{period, items:[{note,count,total}]}` | reports | 404: card says it is not available | R1, C1 | shipped |
+| BR-09 | `GET /reports/by-category?rollup=parent` and a `walletId` filter on `/reports/*` | reports donut, "how much with MoMo?" | not built; flat categories only | #10, #11, R2 | shipped |
+| BR-10 | `PATCH /admin/users/:id {status?, plan?}` and `GET /admin/users?q&page&limit` | admin users (lock, unlock, change plan, search) | 404: users list (flat 100) works; lock/plan actions do nothing useful | #5, A1 | shipped |
+| BR-11 | `GET /admin/stats/growth?months=` -> `{months, points:[{period,newUsers,totalUsers,premium}]}` | admin overview charts | 404: quiet panel | A2, C4 | shipped |
+| BR-12 | `GET/POST/PATCH/DELETE /admin/categories` (default categories, `user_id` NULL) | admin > categories | 404: quiet panel | #6, A3 | shipped |
+| BR-13 | `GET/POST/DELETE /admin/category-rules` (global keywords; the categorizer reads them) | admin > keywords | 404: quiet panel | A4 | shipped |
+| BR-14 | `GET /admin/plans`, `PATCH /admin/plans/:code {limits}` (`plans.limits` JSONB, null = unlimited) | admin > plans | 404: quiet panel | A5 | shipped |
+| BR-15 | `GET /notifications/unread-count` | none (the bell reads `meta.total` of `?unread=true&limit=1`) | optional, saves one small query | #3 | shipped |
+| BR-34 | `GET /reports/streak` -> `{current, best, lastDay}`: consecutive Vietnam days (ending today) whose total EXPENSE spending was <= the daily safe amount (total budget limit / days of the period; transfers and income ignored; days before the first expense do not count; best = longest run in the last 60 days; `lastDay` = last qualifying day or null) | dashboard saving-streak card | 404: the card computes the same rule client-side from `GET /transactions?type=EXPENSE&from=` (last 60 days, up to 5 pages) and the total budget of the dashboard; the 7-day dots are always client-side | new | shipped |
 
 ### B. Changes to endpoints or fields that exist
 
 | ID | Change | Why | Workaround in the web (delete when shipped) | Old ref | Status |
 |----|--------|-----|----------------------------------------------|---------|--------|
-| BR-16 | Template **dry run**: `POST /budgets/apply-template {dryRun:true}` and on `POST /me/onboarding` | previews before committing; the real split uses 3 months of history, the preview is an even split | `src/lib/templates.ts` (port of `planTemplate`/`splitByRatio`), pinned by `templates.test.ts` | #4, #17 | workaround |
-| BR-17 | Onboarding body accepts edited amounts / custom percentages (`budgets:[{categoryId,limitAmount}]`) | today only `50_30_20`, `6_JARS`, `NONE` | wallet with `NONE`, then `POST /budgets` row by row (not one DB transaction) | #18 | workaround |
-| BR-18 | Pause/resume recurring: `isActive` on `recurring_rules` + `PATCH` | TXN-05 asks for pause | UI offers edit + delete only | tx #1 | workaround |
-| BR-19 | Restore a soft-deleted transaction (`POST /transactions/:id/restore`) | UNDO toast | row hidden, real `DELETE` delayed 5 s (lost if the tab closes) | tx #2 | workaround |
-| BR-20 | CSV confirm: per-row category override `rows:[{line,categoryId}]`; confirm that a signed amount without a `type` column reads as EXPENSE and document the headers | preview is read-only today; help text must match the parser | read-only preview, help text describes `date,amount,note` | tx #3, #6 | workaround / to confirm |
-| BR-21 | `GET /categories/:id/impact` -> `{children,budgets,rules,transactions}` | delete-category dialog has no numbers | counts sub-categories from the list only | tx #4 | workaround |
-| BR-22 | `includeChildren=true` (or family semantics) on `GET /transactions?categoryId=` | category detail needs the category and its sub-categories | one query per family member, merged client-side | budgets 4 | workaround |
-| BR-23 | `previous:{income,expense,net}` on `GET /reports/dashboard` | "up/down X vs previous period" | derived from `trend[]`; hidden when the previous point is missing | dashboard | workaround |
-| BR-24 | `q` on `GET /transactions` accent-insensitive (`unaccent`): "ca phe" finds "cà phê" | search | the mock filters client-side only | #16 | proposal |
-| BR-25 | ADMIN accounts count as onboarded (`GET /me` `onboarded:true` for role ADMIN) | an admin has no wallet, so they were sent to the onboarding wizard after login | `RequireOnboarded` sends admins to `/admin` | C6 | fixed in UI, API suggestion |
-| BR-26 | Notification text per language: the stored `message` is Vietnamese only ("Đã dùng 88% ngân sách Ăn uống"). Add `messageEn`, or a `messageKey` + params; keep `payload.percentUsed` and `payload.categoryId` (null = total budget) and `TriggeredAlert.id` equal to the later `notification:new` id | English UI showed a Vietnamese headline | the UI builds the title from `percentUsed` + category name (falls back to the stored message) | review 2026-11 | workaround |
-| BR-27 | `GET /admin/users` always returns one shape (`{data:[...]}` or `{data:{items}}` depending on the build) | helper tolerates both | tolerant parsing | #21 | FYI |
-| BR-28 | Premium price in `plans` (placeholder `PREMIUM_PRICE_VND = 49_000` in `pages/landing/Sections.tsx` and `features/plans/constants.ts`) | product owner decision | constant | #19 | placeholder |
-| BR-29 | `GET /reports/export?format=pdf` (Premium, RPT-03) and `DELETE /transactions/:id/receipt` (also deletes the S3 object) | not built | none / PATCH `receiptKey:null` | #14, #12 | proposal |
-| BR-30 | Google sign-in smoke test with real credentials (`/auth/google` answers 501 when unconfigured; callback `APP_URL/auth/callback`) | untested with Google | UI probes and shows a message | #20 | UI ready |
+| BR-16 | Template **dry run**: `POST /budgets/apply-template {dryRun:true}` and on `POST /me/onboarding` | previews before committing; the real split uses 3 months of history, the preview is an even split | `src/lib/templates.ts` (port of `planTemplate`/`splitByRatio`), pinned by `templates.test.ts` | #4, #17 | shipped |
+| BR-17 | Onboarding body accepts edited amounts / custom percentages (`budgets:[{categoryId,limitAmount}]`) | today only `50_30_20`, `6_JARS`, `NONE` | wallet with `NONE`, then `POST /budgets` row by row (not one DB transaction) | #18 | shipped |
+| BR-18 | Pause/resume recurring: `isActive` on `recurring_rules` + `PATCH` | TXN-05 asks for pause | UI offers edit + delete only | tx #1 | shipped |
+| BR-19 | Restore a soft-deleted transaction (`POST /transactions/:id/restore`) | UNDO toast | row hidden, real `DELETE` delayed 5 s (lost if the tab closes) | tx #2 | shipped |
+| BR-20 | CSV confirm: per-row category override `rows:[{line,categoryId}]`; confirm that a signed amount without a `type` column reads as EXPENSE and document the headers | preview is read-only today; help text must match the parser | read-only preview, help text describes `date,amount,note` | tx #3, #6 | shipped (confirmed) |
+| BR-21 | `GET /categories/:id/impact` -> `{children,budgets,rules,transactions}` | delete-category dialog has no numbers | counts sub-categories from the list only | tx #4 | shipped |
+| BR-22 | `includeChildren=true` (or family semantics) on `GET /transactions?categoryId=` | category detail needs the category and its sub-categories | one query per family member, merged client-side | budgets 4 | shipped |
+| BR-23 | `previous:{income,expense,net}` on `GET /reports/dashboard` | "up/down X vs previous period" | derived from `trend[]`; hidden when the previous point is missing | dashboard | shipped |
+| BR-24 | `q` on `GET /transactions` accent-insensitive (`unaccent`): "ca phe" finds "cà phê" | search | the mock filters client-side only | #16 | shipped |
+| BR-25 | ADMIN accounts count as onboarded (`GET /me` `onboarded:true` for role ADMIN) | an admin has no wallet, so they were sent to the onboarding wizard after login | `RequireOnboarded` sends admins to `/admin` | C6 | shipped |
+| BR-26 | Notification text per language: the stored `message` is Vietnamese only ("Đã dùng 88% ngân sách Ăn uống"). Add `messageEn`, or a `messageKey` + params; keep `payload.percentUsed` and `payload.categoryId` (null = total budget) and `TriggeredAlert.id` equal to the later `notification:new` id | English UI showed a Vietnamese headline | the UI builds the title from `percentUsed` + category name (falls back to the stored message) | review 2026-11 | shipped |
+| BR-27 | `GET /admin/users` always returns one shape (`{data:[...]}` or `{data:{items}}` depending on the build) | helper tolerates both | tolerant parsing | #21 | shipped |
+| BR-28 | Premium price in `plans` (placeholder `PREMIUM_PRICE_VND = 49_000` in `pages/landing/Sections.tsx` and `features/plans/constants.ts`) | product owner decision | constant | #19 | shipped (API); web still uses the constant |
+| BR-29 | `GET /reports/export?format=pdf` (Premium, RPT-03) and `DELETE /transactions/:id/receipt` (also deletes the S3 object) | not built | none / PATCH `receiptKey:null` | #14, #12 | open (not built) |
+| BR-30 | Google sign-in smoke test with real credentials (`/auth/google` answers 501 when unconfigured; callback `APP_URL/auth/callback`) | untested with Google | UI probes and shows a message | #20 | UI ready, untested with Google |
 
 ### C. Testing support
 
 | ID | Request | Why |
 |----|---------|-----|
-| BR-31 | A way to read the email-verification / reset link in non-production (for example `MAIL_TRANSPORT=console` also writing to a `GET /dev/mail/:email` endpoint guarded by `NODE_ENV!=='production'`, or a seed switch `SEED_VERIFIED=true` for fresh test users) | login is blocked until the email is verified and the console transport only logs the link, so the register -> onboarding E2E cannot run against the real API (it is `test.fixme` there; it runs on mocks) |
-| BR-32 | A seeded Premium user (`premium@smartwallet.local`) next to `demo` (Free) and `admin` | the Premium-only paths (12-month trend, CSV export, import) are only testable on mocks (`minh@smartwallet.demo`) |
-| BR-33 | Idempotent test reset for the dev database (script or `POST /dev/reset`) | real-API E2E mutates the shared demo account; tests restore what they change, but a reset would make runs repeatable |
+| BR-31 (shipped) | A way to read the email-verification / reset link in non-production (for example `MAIL_TRANSPORT=console` also writing to a `GET /dev/mail/:email` endpoint guarded by `NODE_ENV!=='production'`, or a seed switch `SEED_VERIFIED=true` for fresh test users) | login is blocked until the email is verified and the console transport only logs the link, so the register -> onboarding E2E cannot run against the real API (it is `test.fixme` there; it runs on mocks) |
+| BR-32 (shipped) | A seeded Premium user (`premium@smartwallet.local`) next to `demo` (Free) and `admin` | the Premium-only paths (12-month trend, CSV export, import) are only testable on mocks (`minh@smartwallet.demo`) |
+| BR-33 (shipped) | Idempotent test reset for the dev database (script or `POST /dev/reset`) | real-API E2E mutates the shared demo account; tests restore what they change, but a reset would make runs repeatable |
 
 ### D. Contract notes (no change requested)
 
