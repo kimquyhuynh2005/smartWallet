@@ -4,6 +4,8 @@ Audience: whoever owns `apps/api` after the frontend track (it was frozen the wh
 
 Status at 2026-11-24: the web app is feature-complete against the **shipped** contract and runs end to end on the real API (click-throughs and Playwright `real-*` projects). Everything it needed beyond the contract is **mocked** in MSW or **worked around** in the UI. Nothing in `apps/api` was changed.
 
+**Update 2026-11-25 (backend track):** the API now implements BR-01..BR-06, BR-08..BR-28 and BR-31..BR-34 with unit and integration tests; `openapi.json` is regenerated and one migration was added (`20261125000000_br_backend_requests`: `subscriptions.cancel_at_period_end`, `recurring_rules.is_active`). Open on the API side: BR-07 (avatar upload), BR-29 (PDF export, receipt delete), BR-30 (Google smoke test). The remaining work is in the web: delete the workarounds and un-skip the `BR-nn` E2E (see "Backend track status" in [backend-requests.md](backend-requests.md), which also lists where the API differs from the mocks).
+
 ## 1. How to see what the web does against your API
 
 ```bash
@@ -12,7 +14,10 @@ curl localhost:3000/health           # {"status":"ok"}
 npm run web:real                     # web on :5173, Vite proxies /api -> :3000 (no CORS setup needed)
 ```
 
-Seed logins: `demo@smartwallet.local` / `Demo@12345` (Free), `admin@smartwallet.local` / `Admin@12345`. Mock-only logins (`linh`, `minh`, `admin@smartwallet.demo`) do **not** exist on the real API (BR-32 asks for a seeded Premium user).
+Seed logins: `demo@smartwallet.local` / `Demo@12345` (Free), `premium@smartwallet.local` / `Premium@12345` (Premium, BR-32), `admin@smartwallet.local` / `Admin@12345`. Mock-only logins (`linh`, `minh`, `admin@smartwallet.demo`) do **not** exist on the real API.
+
+- Reset the demo + premium accounts between E2E runs: `npm run seed:reset -w @smartwallet/api` (BR-33).
+- Read verification / reset mails outside production: `curl localhost:3000/dev/mail/<email>` (BR-31; console mail transport only, `DEV_ENDPOINTS=off` disables it).
 
 - `npm run e2e:real -w @smartwallet/web` runs the Playwright suite against your API (about 20 minutes: logins are paced 30 s apart because auth routes allow 10 requests/min/IP).
 - Docker note: the `web` container mounts only `src/`, so its `node_modules` is the one from the image. After a dependency change run `docker compose down -v && docker compose up --build`, or just use `npm run web:real` on the host.

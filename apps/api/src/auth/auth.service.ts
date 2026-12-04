@@ -13,6 +13,7 @@ export const BCRYPT_COST = 12;
 export const MAX_FAILED_LOGINS = 5;
 export const LOCK_SECONDS = 15 * 60;
 export const REFRESH_TTL_MS = 7 * 24 * 3600_000;
+export const RESEND_COOLDOWN_S = 60;
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 type ActionPurpose = 'verify-email' | 'reset-password';
@@ -58,6 +59,19 @@ export class AuthService {
     if (!user || user.email !== claims.email) throw this.invalidToken();
     if (!user.emailVerifiedAt) await this.prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
     this.audit.record('EMAIL_VERIFIED', user.id);
+  }
+
+  /**
+   * BR-03: re-send the 24 h verification link. Always resolves the same way (no account enumeration);
+   * at most one mail per account per RESEND_COOLDOWN_S.
+   */
+  async resendVerification(emailRaw: string) {
+    const user = await this.prisma.user.findFirst({ where: { email: emailRaw.toLowerCase().trim(), deletedAt: null, status: 'ACTIVE' } });
+    if (!user || user.emailVerifiedAt || !user.passwordHash) return;
+    const ok = await this.redis.client.set(`auth:resend:${user.id}`, '1', 'EX', RESEND_COOLDOWN_S, 'NX');
+    if (!ok) return;
+    await this.sendVerification(user);
+    this.audit.record('VERIFICATION_RESENT', user.id);
   }
 
   // ---------- AUTH-02 + AUTH-05 ----------
@@ -176,11 +190,12 @@ export class AuthService {
   }
 
   private async issueTokens(user: { id: string; role: string }, userAgent?: string): Promise<Tokens> {
-    const accessToken = this.jwt.sign({ sub: user.id, role: user.role }); // 15 min (module default)
     const refreshToken = randomBytes(48).toString('hex');
-    await this.prisma.refreshToken.create({
+    const row = await this.prisma.refreshToken.create({
       data: { userId: user.id, tokenHash: sha256(refreshToken), expiresAt: new Date(Date.now() + REFRESH_TTL_MS), userAgent: userAgent?.slice(0, 255) },
     });
+    // sid = the session (BR-05): lets /me/sessions mark the current one and keep it when revoking the others
+    const accessToken = this.jwt.sign({ sub: user.id, role: user.role, sid: row.id }); // 15 min (module default)
     return { accessToken, refreshToken };
   }
 

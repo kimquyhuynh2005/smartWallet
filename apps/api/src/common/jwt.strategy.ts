@@ -11,9 +11,9 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
   }
 
   /** Role/status come from the DB, so deleted, locked or demoted users lose access immediately (not after 15 min). */
-  async validate(payload: { sub: string }): Promise<AuthUser> {
+  async validate(payload: { sub: string; sid?: string }): Promise<AuthUser> {
     const u = await this.prisma.user.findFirst({ where: { id: payload.sub, deletedAt: null }, select: { id: true, role: true, status: true } });
     if (!u || u.status !== 'ACTIVE') throw new UnauthorizedException();
-    return { id: u.id, role: u.role };
+    return { id: u.id, role: u.role, ...(payload.sid ? { sid: payload.sid } : {}) };
   }
 }

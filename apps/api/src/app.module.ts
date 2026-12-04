@@ -21,6 +21,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { ReportsModule } from './reports/reports.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 import { AdminModule } from './admin/admin.module';
+import { DevModule, devEndpointsEnabled } from './dev/dev.module';
 
 @Module({
   imports: [
@@ -49,6 +50,7 @@ import { AdminModule } from './admin/admin.module';
     ReportsModule,
     SubscriptionsModule,
     AdminModule,
+    ...(devEndpointsEnabled() ? [DevModule] : []), // BR-31: GET /dev/mail/:email, not in production
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: RateLimitGuard }], // 100 req/min per user; @RateLimit(10) on auth routes

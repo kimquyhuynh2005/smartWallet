@@ -1,11 +1,11 @@
 import { Controller, Delete, Get, HttpCode, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
-import { ContributionResultOut, ContributionSchema, CreateGoalSchema, GoalOut, UpdateGoalSchema } from '@smartwallet/shared';
+import { ContributionOut, ContributionResultOut, ContributionSchema, ContributionsQuerySchema, CreateGoalSchema, GoalOut, UpdateGoalSchema } from '@smartwallet/shared';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../common/jwt-auth.guard';
 import { Owned, OwnershipGuard } from '../common/ownership.guard';
 import { PlanLimit, PlanLimitGuard } from '../common/plan-limit.guard';
-import { ApiData, ApiErrors, ApiNoContent, ZBody } from '../common/swagger';
+import { ApiData, ApiErrors, ApiNoContent, ZBody, ZQuery } from '../common/swagger';
 import { GoalsService } from './goals.service';
 
 const IdParam = ApiParam({ name: 'id', format: 'uuid' });
@@ -32,6 +32,26 @@ export class GoalsController {
   @ApiErrors(400, 401, 403, 404)
   create(@CurrentUser() u: AuthUser, @ZBody(CreateGoalSchema) dto: any) {
     return this.svc.create(u, dto);
+  }
+
+  @Get(':id')
+  @Owned('goal')
+  @IdParam
+  @ApiOperation({ summary: 'BR-02: one goal with its progress' })
+  @ApiData(GoalOut)
+  @ApiErrors(401, 404)
+  get(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    return this.svc.get(u, id);
+  }
+
+  @Get(':id/contributions')
+  @Owned('goal')
+  @IdParam
+  @ApiOperation({ summary: 'BR-02 / GOAL-02: contribution history (+ deposit, - withdrawal), newest first' })
+  @ApiData(ContributionOut, { list: true })
+  @ApiErrors(400, 401, 404)
+  contributions(@CurrentUser() u: AuthUser, @Param('id') id: string, @ZQuery(ContributionsQuerySchema) q: { page: number; limit: number }) {
+    return this.svc.contributions(u, id, q);
   }
 
   @Patch(':id')

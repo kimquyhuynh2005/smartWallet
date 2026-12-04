@@ -53,6 +53,7 @@ export const ApplyTemplateSchema = z
     monthlyIncome: Money.positive(),
     period: PeriodString.optional(),
     overwrite: z.boolean().default(false), // false: keep budgets that already exist for a category
+    dryRun: z.boolean().default(false), // BR-16: compute the plan, write nothing (budgets = [], see preview)
     groups: z.array(CustomGroup).min(1).max(12).optional(), // CUSTOM only; percentages must total 100
   })
   .strict()
@@ -73,6 +74,9 @@ export const BudgetOut = z.object({
 export const ApplyTemplateOut = z.object({
   period: PeriodString, template: z.string(), totalBudget: Money, reservedForSavings: Money,
   created: z.number().int(), updated: z.number().int(), skipped: z.number().int(), truncatedByPlan: z.number().int(), budgets: z.array(BudgetOut),
+  dryRun: z.boolean().optional(),
+  // BR-16: what each row would do (always sent; the only output of a dry run)
+  preview: z.array(z.object({ categoryId: Uuid.nullable(), limitAmount: Money, action: z.enum(['create', 'update', 'skip', 'truncated']) })).optional(),
 });
 export const RolloverOut = z.object({
   period: PeriodString, from: PeriodString, created: z.number().int(), updated: z.number().int(), skipped: z.number().int(), skippedForPlanLimit: z.number().int(),
@@ -92,11 +96,14 @@ export const NotificationQuerySchema = z
   .strict();
 export const NotificationOut = z.object({
   id: Uuid, type: NotificationTypeEnum, message: z.string(), payload: z.record(z.any()), readAt: IsoDateTime.nullable(), createdAt: IsoDateTime,
+  messageVi: z.string().optional(), messageEn: z.string().optional(), // BR-26: both languages; `message` follows the user's locale
 });
+export const UnreadCountOut = z.object({ unread: z.number().int() });
 export const ReadAllOut = z.object({ updated: z.number().int() });
 /** returned by POST /transactions so the UI can warn without a WebSocket */
 export const TriggeredAlertOut = z.object({
   id: Uuid, type: z.enum(['BUDGET_WARNING', 'BUDGET_EXCEEDED']), threshold: z.number().int(), budgetId: Uuid, categoryId: Uuid.nullable(), percentUsed: z.number().int(), message: z.string(),
+  messageVi: z.string().optional(), messageEn: z.string().optional(), // BR-26
 });
 export const TransactionCreatedOut = TransactionOut.extend({ triggeredAlerts: z.array(TriggeredAlertOut) });
 /** Socket.IO contract: namespace /ws, auth { token }, room user:{id}, events below */
@@ -107,8 +114,11 @@ export const WS_EVENTS = { notification: 'notification:new', budget: 'budget:upd
 // RPT-01..03 reports
 // ======================================================================
 export const ReportPeriodQuerySchema = z.object({ period: PeriodString.optional() }).strict();
-export const ByCategoryQuerySchema = z.object({ period: PeriodString.optional(), type: CategoryType.default('EXPENSE') }).strict();
-export const TrendQuerySchema = z.object({ months: z.coerce.number().int().min(1).max(12).default(6) }).strict();
+export const ByCategoryQuerySchema = z
+  .object({ period: PeriodString.optional(), type: CategoryType.default('EXPENSE'), rollup: z.enum(['none', 'parent']).default('none'), walletId: Uuid.optional() }) // BR-09
+  .strict();
+export const DailyQuerySchema = z.object({ period: PeriodString.optional(), walletId: Uuid.optional() }).strict(); // BR-09
+export const TrendQuerySchema = z.object({ months: z.coerce.number().int().min(1).max(12).default(6), walletId: Uuid.optional() }).strict(); // walletId: BR-09
 export const ExportQuerySchema = z.object({ format: z.enum(['csv']).default('csv'), period: PeriodString.optional() }).strict();
 
 export const PeriodInfo = z.object({ label: PeriodString, start: IsoDateTime, end: IsoDateTime, daysLeft: z.number().int() });
@@ -124,4 +134,5 @@ export const DashboardOut = z.object({
   wallets: z.object({ total: Money, items: z.array(z.object({ id: Uuid, name: z.string(), type: WalletType, balance: Money })) }),
   budgets: z.array(BudgetOut), topCategories: z.array(ByCategoryItemOut), dailySpending: z.array(DailyPointOut), trend: z.array(TrendPointOut),
   goals: z.array(GoalOut), recentTransactions: z.array(TransactionOut), generatedAt: IsoDateTime,
+  previous: z.object({ period: PeriodString, income: Money, expense: Money, net: Money }).optional(), // BR-23: the period before
 });

@@ -38,7 +38,7 @@ export class BudgetsController {
 
   @Post('apply-template')
   @HttpCode(200)
-  @ApiOperation({ summary: 'BUD-02: create budgets from 50/30/20, 6 Jars or custom percentages (must total 100), split by the last 3 months of spending' })
+  @ApiOperation({ summary: 'BUD-02 (dryRun = BR-16 preview, nothing written): create budgets from 50/30/20, 6 Jars or custom percentages (must total 100), split by the last 3 months of spending' })
   @ApiData(ApplyTemplateOut)
   @ApiErrors(400, 401, 404, 422)
   applyTemplate(@CurrentUser() u: AuthUser, @ZBody(ApplyTemplateSchema) dto: any) {

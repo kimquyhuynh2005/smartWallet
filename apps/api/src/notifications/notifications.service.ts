@@ -37,7 +37,10 @@ export class NotificationsService {
 
   present(n: Notification, locale: string) {
     const { message, ...payload } = (n.payload ?? {}) as { message?: Localized } & Record<string, unknown>;
-    return { id: n.id, type: n.type, message: (locale === 'en' ? message?.en : message?.vi) ?? message?.en ?? '', payload, readAt: n.readAt, createdAt: n.createdAt };
+    const vi = message?.vi ?? message?.en ?? '';
+    const en = message?.en ?? message?.vi ?? '';
+    // BR-26: both languages travel with every notification, so the UI can follow its own language switch
+    return { id: n.id, type: n.type, message: locale === 'en' ? en : vi, messageVi: vi, messageEn: en, payload, readAt: n.readAt, createdAt: n.createdAt };
   }
 
   /** null = already sent (dedupe hit) or the user no longer exists / is locked. */
@@ -90,6 +93,11 @@ export class NotificationsService {
     if (!row) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Notification not found' });
     const u = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { locale: true } });
     return this.present(row, u.locale);
+  }
+
+  /** BR-15 */
+  async unreadCount(user: AuthUser) {
+    return { unread: await this.prisma.notification.count({ where: { userId: user.id, deletedAt: null, readAt: null } }) };
   }
 
   async markAllRead(user: AuthUser) {

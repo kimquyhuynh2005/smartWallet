@@ -2,7 +2,7 @@ import { Controller, Get, HttpCode, Post, Req, Res, UseGuards } from '@nestjs/co
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { ForgotPasswordSchema, LoginSchema, RegisterSchema, ResetPasswordSchema, VerifyEmailSchema } from '@smartwallet/shared';
+import { ForgotPasswordSchema, LoginSchema, RegisterSchema, ResendVerificationSchema, ResetPasswordSchema, VerifyEmailSchema } from '@smartwallet/shared';
 import { RateLimit } from '../common/rate-limit.guard';
 import { ApiData, ApiErrors, ApiNoContent, ZBody } from '../common/swagger';
 import { AuthService, GoogleProfile, REFRESH_TTL_MS } from './auth.service';
@@ -42,6 +42,15 @@ export class AuthController {
   @HttpCode(204)
   async verifyEmail(@ZBody(VerifyEmailSchema) dto: { token: string }) {
     await this.auth.verifyEmail(dto.token);
+  }
+
+  @Post('resend-verification')
+  @ApiOperation({ summary: 'BR-03 / AUTH-01: e-mail a fresh 24 h verification link. Always 204 (no account enumeration); at most one mail per minute per account' })
+  @ApiNoContent()
+  @ApiErrors(400, 429)
+  @HttpCode(204)
+  async resendVerification(@ZBody(ResendVerificationSchema) dto: { email: string }) {
+    await this.auth.resendVerification(dto.email);
   }
 
   @Post('login')

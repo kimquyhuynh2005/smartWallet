@@ -171,6 +171,8 @@ model Subscription {
   currentPeriodStart DateTime           @map("current_period_start")
   currentPeriodEnd   DateTime?          @map("current_period_end") // null = no end (Free)
   paymentRef         String?            @map("payment_ref")
+  // BR-06: Premium stays active until current_period_end, then the user falls back to Free (data kept)
+  cancelAtPeriodEnd  Boolean            @default(false) @map("cancel_at_period_end")
   createdAt          DateTime           @default(now()) @map("created_at")
   updatedAt          DateTime           @updatedAt @map("updated_at")
   deletedAt          DateTime?          @map("deleted_at")
@@ -271,6 +273,7 @@ model RecurringRule {
   interval   Int             @default(1)
   nextRunAt  DateTime        @map("next_run_at")
   endAt      DateTime?       @map("end_at")
+  isActive   Boolean         @default(true) @map("is_active") // BR-18: paused rules generate nothing
   createdAt  DateTime        @default(now()) @map("created_at")
   updatedAt  DateTime        @updatedAt @map("updated_at")
   deletedAt  DateTime?       @map("deleted_at")

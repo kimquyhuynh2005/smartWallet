@@ -1,7 +1,7 @@
 import { Controller, Get, Injectable, Module, UseGuards, Res } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { ApiBearerAuth, ApiOperation, ApiProduces, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { ByCategoryOut, ByCategoryQuerySchema, DailyOut, DashboardOut, ExportQuerySchema, ReportPeriodQuerySchema, TrendOut, TrendQuerySchema } from '@smartwallet/shared';
+import { ByCategoryOut, ByCategoryQuerySchema, DailyOut, DailyQuerySchema, DashboardOut, ExportQuerySchema, ReportPeriodQuerySchema, StreakOut, TopNotesOut, TopNotesQuerySchema, TrendOut, TrendQuerySchema } from '@smartwallet/shared';
 import type { Response } from 'express';
 import { BudgetsModule } from '../budgets/budgets.module';
 import { CurrentUser } from '../common/current-user.decorator';
@@ -31,27 +31,43 @@ export class ReportsController {
   }
 
   @Get('by-category')
-  @ApiOperation({ summary: 'RPT-02: spending (or income) by category for the donut chart' })
+  @ApiOperation({ summary: 'RPT-02: spending (or income) by category for the donut chart; rollup=parent merges sub-categories into their parent, walletId filters one wallet (BR-09)' })
   @ApiData(ByCategoryOut)
-  @ApiErrors(400, 401, 403)
-  byCategory(@CurrentUser() u: AuthUser, @ZQuery(ByCategoryQuerySchema) q: { period?: string; type: 'INCOME' | 'EXPENSE' }) {
+  @ApiErrors(400, 401, 403, 404)
+  byCategory(@CurrentUser() u: AuthUser, @ZQuery(ByCategoryQuerySchema) q: { period?: string; type: 'INCOME' | 'EXPENSE'; rollup: 'none' | 'parent'; walletId?: string }) {
     return this.svc.byCategory(u, q);
   }
 
   @Get('trend')
-  @ApiOperation({ summary: 'RPT-02: income/expense per period for the last N periods. Free: at most 6 (403 PLAN_LIMIT_REACHED), Premium: up to 12' })
+  @ApiOperation({ summary: 'RPT-02: income/expense per period for the last N periods. Free: at most 6 (403 PLAN_LIMIT_REACHED), Premium: up to 12. walletId: one wallet (BR-09)' })
   @ApiData(TrendOut)
-  @ApiErrors(400, 401, 403)
-  trend(@CurrentUser() u: AuthUser, @ZQuery(TrendQuerySchema) q: { months: number }) {
-    return this.svc.trend(u, q.months);
+  @ApiErrors(400, 401, 403, 404)
+  trend(@CurrentUser() u: AuthUser, @ZQuery(TrendQuerySchema) q: { months: number; walletId?: string }) {
+    return this.svc.trend(u, q.months, q.walletId);
   }
 
   @Get('daily')
-  @ApiOperation({ summary: 'RPT-02: income and expense for every day of the period (Vietnam calendar days, zero-filled)' })
+  @ApiOperation({ summary: 'RPT-02: income and expense for every day of the period (Vietnam calendar days, zero-filled). walletId: one wallet (BR-09)' })
   @ApiData(DailyOut)
-  @ApiErrors(400, 401, 403)
-  daily(@CurrentUser() u: AuthUser, @ZQuery(ReportPeriodQuerySchema) q: { period?: string }) {
-    return this.svc.daily(u, q.period);
+  @ApiErrors(400, 401, 403, 404)
+  daily(@CurrentUser() u: AuthUser, @ZQuery(DailyQuerySchema) q: { period?: string; walletId?: string }) {
+    return this.svc.daily(u, q.period, q.walletId);
+  }
+
+  @Get('top-notes')
+  @ApiOperation({ summary: 'BR-08: notes of the period grouped case- and accent-insensitively, biggest total first' })
+  @ApiData(TopNotesOut)
+  @ApiErrors(400, 401, 403, 404)
+  topNotes(@CurrentUser() u: AuthUser, @ZQuery(TopNotesQuerySchema) q: { period?: string; type: 'INCOME' | 'EXPENSE'; limit: number; walletId?: string }) {
+    return this.svc.topNotes(u, q);
+  }
+
+  @Get('streak')
+  @ApiOperation({ summary: 'BR-34: saving streak = consecutive Vietnam days (ending today) with spending <= total budget / days of the period' })
+  @ApiData(StreakOut)
+  @ApiErrors(401)
+  streak(@CurrentUser() u: AuthUser) {
+    return this.svc.streak(u);
   }
 
   @Get('export')

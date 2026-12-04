@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
-import { Money, WalletType, CategoryType, Locale } from './base';
+import { Money, WalletType, CategoryType, Locale, PasswordSchema } from './base';
 export * from './base';
 export * from './api';
 export * from './smart';
+export * from './extra';
 
 export const ALERT_THRESHOLDS_DEFAULT = [80, 100] as const;
 export const DEFAULT_TIMEZONE = 'Asia/Ho_Chi_Minh';
@@ -20,12 +21,7 @@ export interface PlanLimits {
 
 
 // ---- Auth / user schemas (all strict: unknown keys are rejected) ----
-export const PasswordSchema = z
-  .string()
-  .min(8)
-  .max(72) // bcrypt only uses the first 72 bytes
-  .regex(/[A-Za-z]/, 'must contain a letter')
-  .regex(/\d/, 'must contain a digit');
+// PasswordSchema lives in base.ts (shared with extra.ts)
 const EmailSchema = z.string().trim().toLowerCase().email().max(254);
 
 export const RegisterSchema = z.object({ email: EmailSchema, password: PasswordSchema, fullName: z.string().trim().min(1).max(100) }).strict();
@@ -72,6 +68,12 @@ export const OnboardingSchema = z
     monthlyIncome: Money.positive(),
     wallet: z.object({ name: z.string().trim().min(1).max(100), type: WalletType, openingBalance: Money.default(0) }).strict(),
     template: TemplateName.default('50_30_20'),
+    // BR-17: edited amounts / custom split. When present it replaces the template (categoryId null = the total budget).
+    budgets: z
+      .array(z.object({ categoryId: z.string().uuid().nullable(), limitAmount: Money.positive() }).strict())
+      .max(30)
+      .refine((v) => new Set(v.map((b) => b.categoryId)).size === v.length, { message: 'one budget per category' })
+      .optional(),
   })
   .strict();
 

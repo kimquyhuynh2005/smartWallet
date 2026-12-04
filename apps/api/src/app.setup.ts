@@ -12,7 +12,7 @@ import { ResponseInterceptor } from './common/response.interceptor';
 
 /** Shared by main.ts and integration tests so tests exercise the real HTTP pipeline. */
 export function configureApp(app: INestApplication) {
-  app.setGlobalPrefix('api/v1', { exclude: ['health'] });
+  app.setGlobalPrefix('api/v1', { exclude: ['health', 'dev/(.*)'] }); // dev/*: BR-31 test helpers, never loaded in production
   app.use(helmet());
   app.use(cookieParser());
   app.enableCors({ origin: process.env.APP_URL, credentials: true });

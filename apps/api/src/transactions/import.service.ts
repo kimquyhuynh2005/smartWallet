@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { MAX_CSV_ROWS, normalizeText } from '@smartwallet/shared';
+import { CategorizationService } from '../categories/categorization.service';
 import { CategoriesService, suggestCategory } from '../categories/categories.service';
 import { DomainEvents } from '../common/domain-events.service';
 import { TRANSACTION_CHANGED, TransactionChangedEvent, snapshot } from '../common/events';
@@ -27,6 +28,7 @@ export class ImportService {
     private categories: CategoriesService,
     private redis: RedisService,
     private events: DomainEvents,
+    private categorizer?: CategorizationService,
   ) {}
 
   private key(userId: string, importId: string) {
@@ -99,12 +101,20 @@ export class ImportService {
     };
   }
 
-  async confirm(user: AuthUser, importId: string, dto: { includeDuplicates: boolean; excludeLines: number[] }) {
+  async confirm(user: AuthUser, importId: string, dto: { includeDuplicates: boolean; excludeLines: number[]; rows?: { line: number; categoryId: string | null }[] }) {
     const key = this.key(user.id, importId);
     const raw = await this.redis.client.get(key);
     if (!raw) throw new NotFoundException({ code: 'IMPORT_NOT_FOUND', message: 'Import preview not found, expired or already confirmed' });
     const data: Stored = JSON.parse(raw);
     await this.wallets.getUsable(user, data.walletId);
+    // BR-20: per-row category chosen in the preview. Checked BEFORE the preview is consumed, so a bad override does not burn it.
+    const override = new Map<number, string | null>();
+    for (const o of dto.rows ?? []) {
+      const row = data.rows.find((r) => r.line === o.line);
+      if (!row) throw new UnprocessableEntityException({ code: 'UNKNOWN_LINE', message: `Line ${o.line} is not an importable row of this preview`, details: { line: o.line } });
+      if (o.categoryId) await this.categories.assertUsable(user.id, o.categoryId, row.type);
+      override.set(o.line, o.categoryId);
+    }
     if ((await this.redis.client.getdel(key)) === null) throw new NotFoundException({ code: 'IMPORT_NOT_FOUND', message: 'Import preview not found, expired or already confirmed' }); // lost a double-confirm race
 
     const skip = new Set(dto.excludeLines);
@@ -115,7 +125,7 @@ export class ImportService {
           tx.transaction.createManyAndReturn({
             data: chosen.map((r) => ({
               userId: user.id, walletId: data.walletId, type: r.type, amount: BigInt(r.amount), occurredAt: new Date(r.occurredAt),
-              note: r.note, categoryId: r.categoryId && live.has(r.categoryId) ? r.categoryId : null, source: 'IMPORT' as const,
+              note: r.note, categoryId: override.has(r.line) ? override.get(r.line)! : r.categoryId && live.has(r.categoryId) ? r.categoryId : null, source: 'IMPORT' as const,
             })),
           }),
         )
@@ -123,6 +133,11 @@ export class ImportService {
     if (created.length) {
       await this.wallets.invalidate(data.walletId);
       await this.events.publish<TransactionChangedEvent>(TRANSACTION_CHANGED, { userId: user.id, action: 'imported', current: created.map(snapshot), previous: [] });
+    }
+    // CAT-04 from imports: a category the user picked instead of our suggestion is an override, so learn from it
+    for (const r of chosen) {
+      const picked = override.get(r.line);
+      if (picked && picked !== r.categoryId && r.note) await this.categorizer?.learn(user.id, { note: r.note, categoryId: picked, suggestedCategoryId: r.categoryId ?? null });
     }
     return { imported: created.length, skipped: data.rows.length - created.length, transactionIds: created.map((c) => c.id) };
   }

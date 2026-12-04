@@ -7,7 +7,7 @@ function setup() {
   const prisma = mockPrisma(['transaction']);
   const origTx = prisma.$transaction;
   prisma.$transaction = jest.fn(async (arg: any) => { const r = await origTx(arg); order.push('commit'); return r; });
-  const repo: any = { findOwned: jest.fn(), create: jest.fn(async (d: any) => txnRow({ ...d, id: UID(100) })), update: jest.fn(), softDelete: jest.fn(), page: jest.fn(async () => [[], 0]) };
+  const repo: any = { findOwned: jest.fn(), create: jest.fn(async (d: any) => txnRow({ ...d, id: UID(100) })), update: jest.fn(), softDelete: jest.fn(), page: jest.fn(async () => [[], 0]), idsWithNote: jest.fn(async () => [UID(7)]) };
   const wallets: any = { getUsable: jest.fn(async () => ({})), invalidate: jest.fn(async (...ids: string[]) => { order.push(`invalidate:${ids.length}`); }) };
   const categories: any = { assertUsable: jest.fn() };
   const categorizer: any = { top: jest.fn(async () => null), learn: jest.fn(async () => 0) };
@@ -118,9 +118,10 @@ describe('TXN-03 list', () => {
     const { svc, repo } = setup();
     await svc.list(user, { ...base, page: 3, limit: 10, type: 'EXPENSE', walletId: UID(1), categoryId: UID(5), minAmount: 1000, maxAmount: 9000, q: 'phở', from: '2026-11-01', to: '2026-11-30', sort: 'amount:asc' });
     const [where, orderBy, skip, take] = repo.page.mock.calls[0];
+    expect(repo.idsWithNote).toHaveBeenCalledWith('u1', 'phở'); // BR-24: accent-insensitive match in SQL
     expect(where).toMatchObject({
       userId: 'u1', deletedAt: null, type: 'EXPENSE', categoryId: UID(5),
-      amount: { gte: 1000n, lte: 9000n }, note: { contains: 'phở', mode: 'insensitive' },
+      amount: { gte: 1000n, lte: 9000n }, id: { in: [UID(7)] },
       OR: [{ walletId: UID(1) }, { transferWalletId: UID(1) }],
       occurredAt: { gte: new Date('2026-10-31T17:00:00.000Z'), lte: new Date('2026-11-30T16:59:59.999Z') },
     });
