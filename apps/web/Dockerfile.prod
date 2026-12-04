@@ -1,0 +1,18 @@
+# Production web image: static Vite build served by Caddy (HTTPS + reverse proxy to the API).
+FROM node:20-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY packages/shared/package.json packages/shared/
+RUN npm ci --no-audit --no-fund
+COPY packages/shared packages/shared
+COPY apps/web apps/web
+# Same origin as the API (Caddy proxies /api and /socket.io): no CORS, and the SameSite=Strict refresh cookie just works.
+ARG PUBLIC_URL
+ENV VITE_API_URL=/api/v1 VITE_WS_URL=${PUBLIC_URL} VITE_USE_MOCKS=false NODE_OPTIONS=--max-old-space-size=1536
+RUN npm run build:shared && npm run build -w @smartwallet/web
+
+FROM caddy:2.8-alpine
+COPY deploy/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /app/apps/web/dist /srv
